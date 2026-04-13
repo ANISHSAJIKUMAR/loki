@@ -1600,6 +1600,7 @@ func parseReadResponse(res *http.Response, params *newRangeReaderParams, reopen 
 	if params.length == 0 {
 		remain = 0
 		body.Close()
+		res.Body = emptyBody
 		body = emptyBody
 	}
 	var metaGen int64
