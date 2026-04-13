@@ -1630,5 +1630,8 @@ func pickStreamError(recvErr, sendErr error) error {
 	if recvErr != nil && recvErr != io.EOF {
 		return recvErr
 	}
+	if sendErr == io.EOF {
+		return nil
+	}
 	return sendErr
 }
