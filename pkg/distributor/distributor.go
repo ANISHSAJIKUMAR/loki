@@ -1321,11 +1321,15 @@ func (d *Distributor) sendStreamsToKafka(ctx context.Context, tenant string, str
 	}
 	var finalErr error
 	for _, result := range results {
+		partitionLabel := "partition_unknown"
+		if result.Record != nil {
+			partitionLabel = fmt.Sprintf("partition_%d", result.Record.Partition)
+		}
 		if result.Err != nil {
-			d.kafkaAppends.WithLabelValues(fmt.Sprintf("partition_%d", result.Record.Partition), "fail").Inc()
+			d.kafkaAppends.WithLabelValues(partitionLabel, "fail").Inc()
 			finalErr = result.Err
 		} else {
-			d.kafkaAppends.WithLabelValues(fmt.Sprintf("partition_%d", result.Record.Partition), "success").Inc()
+			d.kafkaAppends.WithLabelValues(partitionLabel, "success").Inc()
 		}
 	}
 	tracker.doneWithResult(finalErr)
