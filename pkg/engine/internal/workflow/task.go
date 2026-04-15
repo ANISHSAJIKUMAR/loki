@@ -26,7 +26,7 @@ type Task struct {
 	// defined for nodes in the Fragment which write data across task boundaries.
 	Sinks map[physical.Node][]*Stream
 
-	// CachedSources maps physical nodes to cache entries they should read from
+	// CachedSources maps each physical node to the cache entries it should read
 	// directly instead of receiving data from a child task over a network stream.
 	// This is populated at plan time when a child task is eliminated because its
 	// cached result is known to be non-empty.

@@ -204,13 +204,14 @@ func (w *Worker) run(ctx context.Context) error {
 	var threads []*thread
 	for i := range w.numThreads {
 		t := &thread{
-			BatchSize:      w.config.BatchSize,
-			PrefetchBytes:  w.config.PrefetchBytes,
-			Logger:         log.With(w.logger, "thread", i),
-			Bucket:         w.config.Bucket,
-			Metastore:      w.config.Metastore,
-			StreamFilterer: w.config.StreamFilterer,
-			TaskCaches:     w.taskCaches,
+			BatchSize:                  w.config.BatchSize,
+			PrefetchBytes:              w.config.PrefetchBytes,
+			CachedSourceFetchBatchSize: w.config.CachedSourceFetchBatchSize,
+			Logger:                     log.With(w.logger, "thread", i),
+			Bucket:                     w.config.Bucket,
+			Metastore:                  w.config.Metastore,
+			StreamFilterer:             w.config.StreamFilterer,
+			TaskCaches:                 w.taskCaches,
 
 			Metrics:    w.metrics,
 			JobManager: w.jobManager,
@@ -547,27 +548,6 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 		}
 	}
 
-	var cp *cachedPipeline
-	for _, nodeSrcs := range msg.Task.CachedSources {
-		for _, cs := range nodeSrcs {
-			c, cacheStats, err := w.taskCaches.GetForType(cs.CacheName)
-			if err != nil {
-				return nil, fmt.Errorf("cached source %q unavailable: %w", cs.CacheName, err)
-			}
-			if cp == nil {
-				cp = &cachedPipeline{
-					batchSize: w.config.CachedSourceFetchBatchSize,
-					logger:    logger,
-				}
-			}
-			cp.entries = append(cp.entries, &cachedEntry{
-				cache: c,
-				keys:  cs.Keys,
-				stats: cacheStats,
-			})
-		}
-	}
-
 	// Extract tracing context and bind it to the job's context.
 	var tc propagation.TraceContext
 	ctx = tc.Extract(ctx, propagation.HeaderCarrier(msg.Metadata))
@@ -586,9 +566,8 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 		Scheduler: scheduler,
 		Task:      msg.Task,
 
-		Sources:       sources,
-		Sinks:         sinks,
-		CachedSources: cp,
+		Sources: sources,
+		Sinks:   sinks,
 
 		Close: func() {
 			w.resourcesMut.Lock()

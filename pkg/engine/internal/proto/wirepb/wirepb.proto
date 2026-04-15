@@ -203,22 +203,26 @@ message Task {
   // on their maximum time range).
   loki.physical.TimeRange max_time_range = 6;
 
-  // CachedSources lists cache entries the task should read directly instead of
-  // receiving network streams from eliminated child tasks.
-  repeated CachedSourceEntry cached_sources = 7;
-}
-
-// CachedSourceEntry describes one cache backend and its hashed keys that a
-// parent task should read directly instead of receiving a network stream from
-// an eliminated child task.
-message CachedSourceEntry {
-  string cache_name = 1;
-  repeated string keys = 2;
+  // cached_sources defines which cache keys physical nodes fetch to read from.
+  // The key is the node ID string representation.
+  map<string, CachedSourceList> cached_sources = 7;
 }
 
 // StreamList is a list of streams, used in Task's sources and sinks maps.
 message StreamList {
   repeated Stream streams = 1;
+}
+
+// CachedSourceEntry describes one cache backend and its hashed keys that a
+// parent task should read directly instead of receiving a network stream from
+// an eliminated child task.
+message CachedSource {
+  string cache_name = 1;
+  repeated string keys = 2;
+}
+
+message CachedSourceList {
+  repeated CachedSource cachedSources = 1;
 }
 
 // Stream is an abstract representation of how data flows across task boundaries.

@@ -23,9 +23,8 @@ type threadJob struct {
 	Scheduler *wire.Peer     // Scheduler which owns the task.
 	Task      *workflow.Task // Task to execute.
 
-	Sources       map[ulid.ULID]*streamSource  // Sources to read task data from.
-	Sinks         map[ulid.ULID]*streamSink    // Sinks to write task data to.
-	CachedSources *cachedPipeline              // Cached sources to read from instead of child tasks.
+	Sources map[ulid.ULID]*streamSource // Sources to read task data from.
+	Sinks   map[ulid.ULID]*streamSink   // Sinks to write task data to.
 
 	Close func() // Close function to clean up resources for the job.
 }

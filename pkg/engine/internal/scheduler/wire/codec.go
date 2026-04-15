@@ -285,13 +285,18 @@ func (c *protobufCodec) taskFromPbTask(t *wirepb.Task) (*workflow.Task, error) {
 		return nil, fmt.Errorf("failed to marshal sinks: %w", err)
 	}
 
+	cachedSources, err := c.cachedSourcesFromPb(t.CachedSources, fragment)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal cached sources: %w", err)
+	}
+
 	return &workflow.Task{
 		ULID:          ulid.ULID(t.Ulid),
 		TenantID:      t.TenantId,
 		Fragment:      fragment,
 		Sources:       sources,
 		Sinks:         sinks,
-		CachedSources: c.cachedSourcesFromPb(t.CachedSources),
+		CachedSources: cachedSources,
 		MaxTimeRange: physical.TimeRange{
 			Start: t.MaxTimeRange.Start,
 			End:   t.MaxTimeRange.End,
@@ -404,18 +409,36 @@ func (c *protobufCodec) nodeStreamMapFromPbNodeStreamList(pbMap map[string]*wire
 	return result, nil
 }
 
-func (c *protobufCodec) cachedSourcesFromPb(entries []*wirepb.CachedSourceEntry) map[physical.Node][]*workflow.CachedSource {
-	if len(entries) == 0 {
-		return nil
+func (c *protobufCodec) cachedSourcesFromPb(pbMap map[string]*wirepb.CachedSourceList, fragment *physical.Plan) (map[physical.Node][]*workflow.CachedSource, error) {
+	if len(pbMap) == 0 {
+		return nil, nil
 	}
-	srcs := make([]*workflow.CachedSource, 0, len(entries))
-	for _, e := range entries {
-		srcs = append(srcs, &workflow.CachedSource{
-			CacheName: e.CacheName,
-			Keys:      e.Keys,
-		})
+
+	nodeByID := make(map[ulid.ULID]physical.Node)
+	for node := range fragment.Graph().Nodes() {
+		nodeByID[node.ID()] = node
 	}
-	return map[physical.Node][]*workflow.CachedSource{nil: srcs}
+
+	result := make(map[physical.Node][]*workflow.CachedSource, len(pbMap))
+	for nodeIDStr, list := range pbMap {
+		nodeID, err := ulid.Parse(nodeIDStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid cached-source node ID %q: %w", nodeIDStr, err)
+		}
+		node, ok := nodeByID[nodeID]
+		if !ok {
+			return nil, fmt.Errorf("cached-source node ID %q not found in fragment", nodeIDStr)
+		}
+		srcs := make([]*workflow.CachedSource, 0, len(list.CachedSources))
+		for _, e := range list.CachedSources {
+			srcs = append(srcs, &workflow.CachedSource{
+				CacheName: e.CacheName,
+				Keys:      e.Keys,
+			})
+		}
+		result[node] = srcs
+	}
+	return result, nil
 }
 
 func (c *protobufCodec) frameToPbFrame(from Frame) (*wirepb.Frame, error) {
@@ -596,13 +619,18 @@ func (c *protobufCodec) taskToPbTask(from *workflow.Task) (*wirepb.Task, error) 
 		return nil, fmt.Errorf("failed to unmarshal sinks: %w", err)
 	}
 
+	cachedSources, err := c.cachedSourcesToPb(from.CachedSources)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal cached sources: %w", err)
+	}
+
 	return &wirepb.Task{
 		Ulid:          protoUlid.ULID(from.ULID),
 		TenantId:      from.TenantID,
 		Fragment:      fragment,
 		Sources:       sources,
 		Sinks:         sinks,
-		CachedSources: c.cachedSourcesToPb(from.CachedSources),
+		CachedSources: cachedSources,
 		MaxTimeRange: &physicalpb.TimeRange{
 			Start: from.MaxTimeRange.Start,
 			End:   from.MaxTimeRange.End,
@@ -693,15 +721,20 @@ func (c *protobufCodec) nodeStreamMapToPbNodeStreamList(nodeMap map[physical.Nod
 	return result, nil
 }
 
-func (c *protobufCodec) cachedSourcesToPb(srcsMap map[physical.Node][]*workflow.CachedSource) []*wirepb.CachedSourceEntry {
-	var entries []*wirepb.CachedSourceEntry
-	for _, srcs := range srcsMap {
-		for _, s := range srcs {
-			entries = append(entries, &wirepb.CachedSourceEntry{
+func (c *protobufCodec) cachedSourcesToPb(srcs map[physical.Node][]*workflow.CachedSource) (map[string]*wirepb.CachedSourceList, error) {
+	if len(srcs) == 0 {
+		return nil, nil
+	}
+	result := make(map[string]*wirepb.CachedSourceList, len(srcs))
+	for node, list := range srcs {
+		pbList := make([]*wirepb.CachedSource, 0, len(list))
+		for _, s := range list {
+			pbList = append(pbList, &wirepb.CachedSource{
 				CacheName: s.CacheName,
 				Keys:      s.Keys,
 			})
 		}
+		result[node.ID().String()] = &wirepb.CachedSourceList{CachedSources: pbList}
 	}
-	return entries
+	return result, nil
 }

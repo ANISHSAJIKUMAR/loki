@@ -67,12 +67,12 @@ func Fprint(w io.Writer, wf *Workflow) error {
 					}
 				}
 
-				for node, cachedSrcs := range n.CachedSources {
+				for node, srcs := range n.CachedSources {
 					treeNode := findTreeNode(planTree, func(n *tree.Node) bool { return n.Context == node })
 					if treeNode == nil {
 						continue
 					}
-					for _, cs := range cachedSrcs {
+					for _, cs := range srcs {
 						treeNode.AddComment("@cachedSource", "", []tree.Property{
 							tree.NewProperty("cache", false, cs.CacheName),
 							tree.NewProperty("keys", false, fmt.Sprintf("%d", len(cs.Keys))),

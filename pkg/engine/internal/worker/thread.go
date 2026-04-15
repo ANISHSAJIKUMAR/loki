@@ -74,13 +74,14 @@ func (s threadState) String() string {
 
 // thread represents a worker thread that executes one task at a time.
 type thread struct {
-	BatchSize      int64
-	PrefetchBytes  int64
-	Bucket         objstore.Bucket
-	Metastore      metastore.Metastore
-	Logger         log.Logger
-	StreamFilterer executor.RequestStreamFilterer
-	TaskCaches     executor.TaskCacheRegistry
+	BatchSize                  int64
+	PrefetchBytes              int64
+	CachedSourceFetchBatchSize int
+	Bucket                     objstore.Bucket
+	Metastore                  metastore.Metastore
+	Logger                     log.Logger
+	StreamFilterer             executor.RequestStreamFilterer
+	TaskCaches                 executor.TaskCacheRegistry
 
 	Metrics    *metrics
 	JobManager *jobManager
@@ -165,64 +166,60 @@ func (t *thread) runJob(ctx context.Context, job *threadJob) {
 		StreamFilterer: t.StreamFilterer,
 		TaskCaches:     t.TaskCaches,
 
-		GetExternalInputs: func(_ context.Context, node physical.Node) []executor.Pipeline {
+		GetExternalInputs: func(fnCtx context.Context, node physical.Node) []executor.Pipeline {
 			streams := job.Task.Sources[node]
 
-			if len(streams) == 0 && job.CachedSources == nil {
+			nodeCachedSrcs := job.Task.CachedSources[node]
+
+			if len(streams) == 0 && len(nodeCachedSrcs) == 0 {
 				return nil
 			}
 
-			var pipelines []executor.Pipeline
+			// Create a single nodeSource for all inputs (live streams and/or
+			// cached sources). A single pipeline avoids "got N inputs" errors
+			// from operators that expect exactly one upstream.
+			//
+			// Binding a [streamSource] increases the reference count; each
+			// source decrements it when done. Spawning drainCachedSources also
+			// increments the count once and decrements it on return. When the
+			// count reaches zero, the nodeSource closes automatically.
+			input := new(nodeSource)
 
-			if len(streams) > 0 {
-				// Create a single nodeSource for all streams. Having streams
-				// forward to a node source allows for backpressure to be applied
-				// based on the number of nodeSource (typically 1) rather than the
-				// number of source streams (unbounded).
-				//
-				// Binding the [streamSource] to the input in the loop below
-				// increases the reference count. As sources are closed, the
-				// reference count decreases. Once the reference count reaches 0,
-				// the nodeSource is closed, and reads return EOF.
-				input := new(nodeSource)
+			var errs []error
 
-				var errs []error
-
-				for _, stream := range streams {
-					source, found := job.Sources[stream.ULID]
-					if !found {
-						level.Warn(logger).Log("msg", "no source found for input stream", "stream_id", stream.ULID)
-						continue
-					}
-
-					if err := source.Bind(input); err != nil && errors.Is(err, wire.ErrConnClosed) {
-						// Depending on load to workers, it's possible for a job to
-						// have some already-closed sources, such as if they got
-						// canceled due to short circuiting. This can be safely
-						// ignored.
-						level.Debug(logger).Log("msg", "skipping closed source", "source", stream.ULID)
-					} else if err != nil {
-						level.Error(logger).Log("msg", "failed to bind source", "err", err)
-						errs = append(errs, fmt.Errorf("binding source %s: %w", stream.ULID, err))
-					}
+			for _, stream := range streams {
+				source, found := job.Sources[stream.ULID]
+				if !found {
+					level.Warn(logger).Log("msg", "no source found for input stream", "stream_id", stream.ULID)
+					continue
 				}
 
-				if len(errs) > 0 {
-					// Since we're returning an error pipeline, we need to close
-					// input so that writing to any already bound streams doesn't
-					// block.
-					input.Close()
-					return []executor.Pipeline{errorPipeline(errs)}
+				if err := source.Bind(input); err != nil && errors.Is(err, wire.ErrConnClosed) {
+					// Depending on load to workers, it's possible for a job to
+					// have some already-closed sources, such as if they got
+					// canceled due to short circuiting. This can be safely
+					// ignored.
+					level.Debug(logger).Log("msg", "skipping closed source", "source", stream.ULID)
+				} else if err != nil {
+					level.Error(logger).Log("msg", "failed to bind source", "err", err)
+					errs = append(errs, fmt.Errorf("binding source %s: %w", stream.ULID, err))
 				}
-
-				pipelines = append(pipelines, executor.NewObservedPipeline("nodeSource", nil, input))
 			}
 
-			if job.CachedSources != nil {
-				pipelines = append(pipelines, executor.NewObservedPipeline("cachedSource", nil, job.CachedSources))
+			if len(errs) > 0 {
+				// Since we're returning an error pipeline, we need to close
+				// input so that writing to any already bound streams doesn't
+				// block.
+				input.Close()
+				return []executor.Pipeline{errorPipeline(errs)}
 			}
 
-			return pipelines
+			if len(nodeCachedSrcs) > 0 {
+				input.Add(1)
+				go drainCachedSources(fnCtx, input, nodeCachedSrcs, t.CachedSourceFetchBatchSize, t.TaskCaches, logger)
+			}
+
+			return []executor.Pipeline{executor.NewObservedPipeline("nodeSource", nil, input)}
 		},
 	}
 
