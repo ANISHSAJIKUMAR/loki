@@ -286,11 +286,12 @@ func (c *protobufCodec) taskFromPbTask(t *wirepb.Task) (*workflow.Task, error) {
 	}
 
 	return &workflow.Task{
-		ULID:     ulid.ULID(t.Ulid),
-		TenantID: t.TenantId,
-		Fragment: fragment,
-		Sources:  sources,
-		Sinks:    sinks,
+		ULID:          ulid.ULID(t.Ulid),
+		TenantID:      t.TenantId,
+		Fragment:      fragment,
+		Sources:       sources,
+		Sinks:         sinks,
+		CachedSources: c.cachedSourcesFromPb(t.CachedSources),
 		MaxTimeRange: physical.TimeRange{
 			Start: t.MaxTimeRange.Start,
 			End:   t.MaxTimeRange.End,
@@ -401,6 +402,20 @@ func (c *protobufCodec) nodeStreamMapFromPbNodeStreamList(pbMap map[string]*wire
 	}
 
 	return result, nil
+}
+
+func (c *protobufCodec) cachedSourcesFromPb(entries []*wirepb.CachedSourceEntry) map[physical.Node][]*workflow.CachedSource {
+	if len(entries) == 0 {
+		return nil
+	}
+	srcs := make([]*workflow.CachedSource, 0, len(entries))
+	for _, e := range entries {
+		srcs = append(srcs, &workflow.CachedSource{
+			CacheName: e.CacheName,
+			Keys:      e.Keys,
+		})
+	}
+	return map[physical.Node][]*workflow.CachedSource{nil: srcs}
 }
 
 func (c *protobufCodec) frameToPbFrame(from Frame) (*wirepb.Frame, error) {
@@ -582,11 +597,12 @@ func (c *protobufCodec) taskToPbTask(from *workflow.Task) (*wirepb.Task, error) 
 	}
 
 	return &wirepb.Task{
-		Ulid:     protoUlid.ULID(from.ULID),
-		TenantId: from.TenantID,
-		Fragment: fragment,
-		Sources:  sources,
-		Sinks:    sinks,
+		Ulid:          protoUlid.ULID(from.ULID),
+		TenantId:      from.TenantID,
+		Fragment:      fragment,
+		Sources:       sources,
+		Sinks:         sinks,
+		CachedSources: c.cachedSourcesToPb(from.CachedSources),
 		MaxTimeRange: &physicalpb.TimeRange{
 			Start: from.MaxTimeRange.Start,
 			End:   from.MaxTimeRange.End,
@@ -675,4 +691,17 @@ func (c *protobufCodec) nodeStreamMapToPbNodeStreamList(nodeMap map[physical.Nod
 	}
 
 	return result, nil
+}
+
+func (c *protobufCodec) cachedSourcesToPb(srcsMap map[physical.Node][]*workflow.CachedSource) []*wirepb.CachedSourceEntry {
+	var entries []*wirepb.CachedSourceEntry
+	for _, srcs := range srcsMap {
+		for _, s := range srcs {
+			entries = append(entries, &wirepb.CachedSourceEntry{
+				CacheName: s.CacheName,
+				Keys:      s.Keys,
+			})
+		}
+	}
+	return entries
 }
