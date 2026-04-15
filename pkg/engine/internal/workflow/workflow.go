@@ -84,6 +84,11 @@ type Options struct {
 	// result are eliminated at plan time before any work is dispatched.
 	PruneEmptyCachedTasks bool
 
+	// PruneCachedTasks controls whether tasks with a non-empty cache hit are
+	// eliminated at plan time. Parent tasks receive a CachedSource and read
+	// directly from the cache, skipping task scheduling entirely.
+	PruneCachedTasks bool
+
 	// TaskPruningCacheFetchBatchSize is the maximum number of cache keys fetched per
 	// batch when pruning empty cached tasks at plan time. 0 means all keys
 	// are fetched in a single call per cache name.
@@ -139,6 +144,7 @@ func New(opts Options, logger log.Logger, runner Runner, plan *physical.Plan) (*
 		compression:             opts.CacheCompression,
 		registry:                opts.TaskCacheRegistry,
 		pruneEmptyCachedTasks:   opts.PruneEmptyCachedTasks,
+		pruneCachedTasks:        opts.PruneCachedTasks,
 		eliminationBatchSize:    opts.TaskPruningCacheFetchBatchSize,
 	}, logger)
 	if err != nil {

@@ -863,6 +863,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 		// (with max_cacheable_size=0 B) so their keys can be used for elimination.
 		dataObjScanMaxSizeBytes: 0,
 		pruneEmptyCachedTasks:   true,
+		pruneCachedTasks:        true,
 	}
 
 	// Extract raw cache keys for every task in graph traversal order.
@@ -914,13 +915,21 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 			expected: originalPlan,
 		},
 		{
-			// All task-level cache keys return non-empty → no elimination; plan is identical to baseGraph.
-			name: "cache non-empty",
+			// Both task-level cache keys return non-empty with pruneCachedTasks=true →
+			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=2.
+			name:        "cache non-empty",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
 				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
 			},
-			expected: originalPlan,
+			expected: `
+┌ Task 00000000000000000000000001
+│ @max_time_range start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z
+│
+│ Batching batch_size=500
+│ └── VectorAggregation operation=sum group_by=()
+│         └── @cachedSource cache=logscan-rangeaggr keys=2
+└`,
 		},
 		{
 			// Task "a" task-level cache returns empty → task "a" eliminated;
@@ -975,6 +984,62 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 │         └── Cache max_cacheable_size=0 B hashed_key=57460db08f81adaf key= |>>| DataObjScan{location=b,section=0,stream_ids=[],projections=[],predicates=[],max_time_range_start=1970-01-01T00:00:20Z,max_time_range_end=1970-01-01T00:01:00Z}
 │             └── DataObjScan location=b streams=0 section_id=0 projections=()
 │                     └── @max_time_range start=1970-01-01T00:00:20Z end=1970-01-01T00:01:00Z
+└`,
+		},
+		{
+			// Task "a" returns empty, task "b" returns non-empty with pruneCachedTasks=true →
+			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=1.
+			name:        "cache one empty one non-empty",
+			payloads: map[string][]byte{
+				tasks[1][physical.TaskCacheLogsScanRangeAggr]: emptyResultPayload(),
+				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
+			},
+			expected: `
+┌ Task 00000000000000000000000001
+│ @max_time_range start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z
+│
+│ Batching batch_size=500
+│ └── VectorAggregation operation=sum group_by=()
+│         └── @cachedSource cache=logscan-rangeaggr keys=1
+└`,
+		},
+		{
+			// Scan-level cache non-empty should NOT eliminate the task: the parent
+			// expects task-level (aggregated) results, not raw scan data.
+			// Plan is identical to the full base graph.
+			name:        "cache non-empty at scan",
+			payloads: map[string][]byte{
+				tasks[1][physical.TaskCacheDataObjScanResult]: nonEmptyResultPayload(),
+			},
+			expected: originalPlan,
+		},
+		{
+			// Task "a" is a cache miss → stays as network stream source.
+			// Task "b" is non-empty with pruneCachedTasks=true → eliminated; root gets @cachedSource keys=1.
+			// Root shows both @source (task "a" stream) and @cachedSource (task "b" result).
+			name:        "cache one miss one non-empty",
+			payloads: map[string][]byte{
+				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
+			},
+			expected: `
+┌ Task 00000000000000000000000001
+│ @max_time_range start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z
+│
+│ Batching batch_size=500
+│ └── VectorAggregation operation=sum group_by=()
+│         ├── @source stream=00000000000000000000000003
+│         └── @cachedSource cache=logscan-rangeaggr keys=1
+└
+┌ Task 00000000000000000000000002
+│ @max_time_range start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z
+│
+│ Cache max_cacheable_size=1.0 MiB hashed_key=502e8c56ecf762f4 key= |>>| Batching |>>| RangeAggregation{operation=count,start=1970-01-01T00:00:05Z,end=1970-01-01T00:00:45Z,step=0s,range=0s,grouping=by=[],max_series=0} |>>| DataObjScan{location=a,section=0,stream_ids=[],projections=[],predicates=[],max_time_range_start=1970-01-01T00:00:10Z,max_time_range_end=1970-01-01T00:00:50Z}
+│ │   └── @sink stream=00000000000000000000000003
+│ └── Batching batch_size=500
+│     └── RangeAggregation operation=count start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z step=0s range=0s group_by=()
+│         └── Cache max_cacheable_size=0 B hashed_key=4a6082f4d1b54ead key= |>>| DataObjScan{location=a,section=0,stream_ids=[],projections=[],predicates=[],max_time_range_start=1970-01-01T00:00:10Z,max_time_range_end=1970-01-01T00:00:50Z}
+│             └── DataObjScan location=a streams=0 section_id=0 projections=()
+│                     └── @max_time_range start=1970-01-01T00:00:10Z end=1970-01-01T00:00:50Z
 └`,
 		},
 		{

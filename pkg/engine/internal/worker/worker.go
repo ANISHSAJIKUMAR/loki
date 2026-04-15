@@ -88,6 +88,11 @@ type Config struct {
 
 	// TaskCaches is an optional registry of backing caches for task results.
 	TaskCaches executor.TaskCacheRegistry
+
+	// CachedSourceFetchBatchSize is the maximum number of hashed cache keys
+	// fetched in a single call when draining CachedSources at execution time.
+	// 0 means all keys are fetched in a single call.
+	CachedSourceFetchBatchSize int
 }
 
 // readyRequest is a message sent from a thread to notify the worker that it's
@@ -542,6 +547,21 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 		}
 	}
 
+	var cachedSources []*cachedPipeline
+	for _, nodeSrcs := range msg.Task.CachedSources {
+		for _, cs := range nodeSrcs {
+			c, _, err := w.taskCaches.GetForType(cs.CacheName)
+			if err != nil {
+				return nil, fmt.Errorf("cached source %q unavailable: %w", cs.CacheName, err)
+			}
+			cachedSources = append(cachedSources, &cachedPipeline{
+				cache:     c,
+				keys:      cs.Keys,
+				batchSize: w.config.CachedSourceFetchBatchSize,
+			})
+		}
+	}
+
 	// Extract tracing context and bind it to the job's context.
 	var tc propagation.TraceContext
 	ctx = tc.Extract(ctx, propagation.HeaderCarrier(msg.Metadata))
@@ -560,8 +580,9 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 		Scheduler: scheduler,
 		Task:      msg.Task,
 
-		Sources: sources,
-		Sinks:   sinks,
+		Sources:       sources,
+		Sinks:         sinks,
+		CachedSources: cachedSources,
 
 		Close: func() {
 			w.resourcesMut.Lock()

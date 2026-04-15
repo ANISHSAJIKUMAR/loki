@@ -36,6 +36,7 @@ type cacheParams struct {
 	compression             string
 	registry                executor.TaskCacheRegistry
 	pruneEmptyCachedTasks   bool
+	pruneCachedTasks        bool
 	eliminationBatchSize    int
 }
 
@@ -88,10 +89,8 @@ func planWorkflow(tenantID string, plan *physical.Plan, cacheOpts cacheParams, l
 		if err := injectDataObjScanCaching(tenantID, planner.graph, cacheOpts.dataObjScanMaxSizeBytes, cacheOpts.compression); err != nil {
 			return dag.Graph[*Task]{}, fmt.Errorf("injecting DataObjScan caching: %w", err)
 		}
-		if cacheOpts.pruneEmptyCachedTasks {
-			if err := eliminateEmptyCachedTasks(planner, cacheOpts.registry, cacheOpts.eliminationBatchSize, logger); err != nil {
-				return dag.Graph[*Task]{}, fmt.Errorf("eliminating empty cached tasks: %w", err)
-			}
+		if err := pruneCachedTasks(planner, cacheOpts.registry, cacheOpts.eliminationBatchSize, cacheOpts.pruneEmptyCachedTasks, cacheOpts.pruneCachedTasks, logger); err != nil {
+			return dag.Graph[*Task]{}, fmt.Errorf("pruning cached tasks: %w", err)
 		}
 	}
 
@@ -119,35 +118,58 @@ func optimize(t *Task) {
 	}
 }
 
-// eliminateEmptyCachedTasks removes tasks from the workflow graph whose cached
-// result is known to be empty (zero records). A task is eliminated if either its
-// task-level cache entry or its DataObjScan-level cache entry is an empty hit,
-// since zero scan rows guarantee zero rows from any operators above.
+// pruneCachedTasks eliminates tasks from the workflow graph whose cached result is
+// known at plan time. A single batch-fetch pass classifies each cache hit as
+// either empty (zero records) or non-empty.
+//
+//   - Empty hits (only when pruneEmpty=true): the task is eliminated. Its parent
+//     is eliminated recursively if it has no remaining sources.
+//   - Non-empty hits (only when pruneNonEmpty=true): the task is eliminated and
+//     its parent tasks are wired with a [CachedSource] so they read directly from
+//     the cache instead of waiting for a network stream.
+//
+// A non-leaf task is only eligible for elimination if all of its children are
+// also being eliminated, preventing orphaned tasks with dangling Sink streams.
 //
 // Keys are fetched in batches of batchSize per cache name (0 = single batch).
-// Cache fetch errors are non-fatal: a warning is logged and the batch is skipped.
-func eliminateEmptyCachedTasks(p *planner, caches executor.TaskCacheRegistry, batchSize int, logger log.Logger) error {
+// Cache fetch errors are non-fatal: the batch is skipped and an error is logged.
+func pruneCachedTasks(p *planner, caches executor.TaskCacheRegistry, batchSize int, pruneEmpty, pruneNonEmpty bool, logger log.Logger) error {
+	if !pruneEmpty && !pruneNonEmpty {
+		return nil
+	}
+
 	start := time.Now()
 
-	keyToTask, backends, taskCount := collectCacheKeys(p, caches, logger)
-	toEliminate := findEmptyTasks(context.Background(), keyToTask, backends, batchSize, logger)
+	keyToTask, rootKeys, backends, taskCount := collectCacheKeys(p, caches, logger)
+	emptyResults, nonEmptyResults := classifyTasksByCacheHit(context.Background(), keyToTask, rootKeys, backends, batchSize, logger)
 
 	// NOTE: tasks cannot be eliminated inside the walk or fetch loops since
 	// dag.Graph.Eliminate uses slices.DeleteFunc which zeroes the tail of the
 	// underlying slice, corrupting any live range slice.
 	var tasksRemoved int
-	for _, task := range toEliminate {
-		tasksRemoved += eliminateTask(p, task)
+	if pruneEmpty {
+		for _, task := range emptyResults {
+			tasksRemoved += eliminateTask(p, task)
+		}
+	}
+	if pruneNonEmpty {
+		// Wire CachedSources into parent tasks BEFORE elimination so that
+		// eliminateTask's Sources-cleanup loop finds the stream already gone.
+		wireCachedSources(p, nonEmptyResults)
+		for _, info := range nonEmptyResults {
+			tasksRemoved += eliminateTask(p, info.task)
+		}
 	}
 
 	// Log the number of tasks removed. Note that if removed_tasks is bigger than to_eliminate
-	// then, (removed_tasks-to_eliminate) parents were removed because all their children were removed,
+	// then, (removed_tasks-to_eliminate) parents were removed because all their children were removed.
 	if tasksRemoved > 0 {
 		level.Debug(logger).Log(
-			"msg", "removed empty cached tasks from workflow",
+			"msg", "pruned cached tasks from workflow",
 			"total_tasks", taskCount,
 			"removed_tasks", tasksRemoved,
-			"to_eliminate", len(toEliminate),
+			"empty_hits", len(emptyResults),
+			"non_empty_hits", len(nonEmptyResults),
 			"elapsed", time.Since(start),
 		)
 	}
@@ -155,21 +177,30 @@ func eliminateEmptyCachedTasks(p *planner, caches executor.TaskCacheRegistry, ba
 	return nil
 }
 
-// collectCacheKeys walks the task graph and builds a mapping from cache name to
-// (hashedKey → task). Each hashed key belongs to exactly one task, though a
-// task may contribute multiple keys (one per Cache node in its fragment).
-// backends contains the resolved cache.Cache for each name (nil = unavailable).
+// collectCacheKeys walks the task graph and builds:
+//
+//   - keyToTask: all cache nodes in every task, keyed by (cache name → hashed key → task).
+//     Used for empty-hit classification: any empty cache hit safely guarantees zero output.
+//   - rootKeys: hashed keys of root-level cache nodes only (the cache that wraps the entire
+//     task output). Used for non-empty-hit classification so that parents receive task-level
+//     output (e.g. aggregated results), not raw sub-task data (e.g. DataObjScan rows).
+//   - backends: resolved cache.Cache per cache name (nil = unavailable).
 func collectCacheKeys(p *planner, caches executor.TaskCacheRegistry, logger log.Logger) (
 	keyToTask map[physical.TaskCacheName]map[string]*Task,
+	rootKeys map[string]struct{},
 	backends map[physical.TaskCacheName]cache.Cache,
 	taskCount int,
 ) {
 	keyToTask = make(map[physical.TaskCacheName]map[string]*Task)
+	rootKeys = make(map[string]struct{})
 	backends = make(map[physical.TaskCacheName]cache.Cache)
 
 	for _, root := range p.graph.Roots() {
 		_ = p.graph.Walk(root, func(task *Task) error {
 			taskCount++
+
+			taskRoot, _ := task.Fragment.Root()
+
 			for n := range task.Fragment.Graph().Nodes() {
 				cacheNode, ok := n.(*physical.Cache)
 				if !ok {
@@ -183,82 +214,166 @@ func collectCacheKeys(p *planner, caches executor.TaskCacheRegistry, logger log.
 							"cache_name", cacheNode.CacheName,
 							"err", err,
 						)
-
 					}
-
 					backends[cacheNode.CacheName] = c // store nil on failure to avoid repeated lookups
 				}
+
+				hashedKey := cache.HashKey(cacheNode.Key)
 
 				if keyToTask[cacheNode.CacheName] == nil {
 					keyToTask[cacheNode.CacheName] = make(map[string]*Task)
 				}
-				keyToTask[cacheNode.CacheName][cache.HashKey(cacheNode.Key)] = task
+				keyToTask[cacheNode.CacheName][hashedKey] = task
+
+				if cacheNode == taskRoot {
+					rootKeys[hashedKey] = struct{}{}
+				}
 			}
 			return nil
 		}, dag.PreOrderWalk)
 	}
 
-	return keyToTask, backends, taskCount
+	return keyToTask, rootKeys, backends, taskCount
 }
 
-// findEmptyTasks fetches cache keys in batches per cache name and returns the
-// set of tasks whose cached result is an empty hit (zero records). A task is
-// included as soon as any of its cache keys decodes to an empty result; its
-// remaining keys are then skipped. Fetch errors are non-fatal: the batch is
-// skipped and a warning is logged.
-func findEmptyTasks(
+// nonEmptyCachedTask holds a task whose cached result is a non-empty hit along
+// with the cache location needed to serve that result to parent tasks.
+type nonEmptyCachedTask struct {
+	task      *Task
+	cacheName physical.TaskCacheName
+	key       string // pre-hashed cache key
+}
+
+// classifyTasksByCacheHit fetches cache keys in batches per cache name and splits
+// the results into emptyResults (zero-record hits) and nonEmptyResults
+// (non-zero hits). A task is included in at most one category; once classified,
+// its remaining keys are skipped.
+//
+// keyToTask covers all cache nodes (used to detect empty results).
+// rootKeys is the set of hashed keys that belong to root-level cache nodes;
+// non-empty hits are only recorded for keys in rootKeys, ensuring that parents
+// receive task-level output rather than raw sub-task data.
+func classifyTasksByCacheHit(
 	ctx context.Context,
 	keyToTask map[physical.TaskCacheName]map[string]*Task,
+	rootKeys map[string]struct{},
 	backends map[physical.TaskCacheName]cache.Cache,
 	batchSize int,
 	logger log.Logger,
-) []*Task {
-	toEliminate := make(map[*Task]struct{})
+) (emptyResults []*Task, nonEmptyResults []nonEmptyCachedTask) {
+	emptySet := make(map[*Task]struct{})
+	nonEmptySet := make(map[*Task]struct{})
 
 	for cacheName, keyMap := range keyToTask {
 		logger := log.With(logger, "cache_name", cacheName)
 		c := backends[cacheName]
 		if c == nil {
-			// This is not expected, but since the backend is not available, we sip it
 			level.Warn(logger).Log("msg", "cache backend not available")
 			continue
 		}
 
-		// Skip keys whose task is already marked — another cache node for the
-		// same task already produced an empty hit.
+		// Skip keys whose task is already classified — another Cache node for
+		// the same task already produced a result.
 		keys := make([]string, 0, len(keyMap))
 		for k, task := range keyMap {
-			if _, already := toEliminate[task]; !already {
-				keys = append(keys, k)
+			if _, inEmpty := emptySet[task]; inEmpty {
+				continue
 			}
+			if _, inNonEmpty := nonEmptySet[task]; inNonEmpty {
+				continue
+			}
+			keys = append(keys, k)
 		}
 
 		for batch := range iterv2.Batches(keys, batchSize) {
 			found, bufs, _, err := c.Fetch(ctx, batch)
 			if err != nil {
-				level.Error(logger).Log("msg", "cache fetch failed during task elimination", "err", err)
+				level.Error(logger).Log("msg", "cache fetch failed during task pruning", "err", err)
 				continue
 			}
 			for i, key := range found {
+				task := keyMap[key]
 				dec, err := executor.NewCacheEntryDecoder(bufs[i])
 				if err != nil {
-					level.Error(logger).Log("msg", "cache entry decoding failed during task elimination", "err", err)
+					level.Error(logger).Log("msg", "cache entry decoding failed during task pruning", "err", err)
 					continue
 				}
 
 				if dec.Len() == 0 {
-					toEliminate[keyMap[key]] = struct{}{}
+					emptySet[task] = struct{}{}
+					emptyResults = append(emptyResults, task)
+				} else if _, isRoot := rootKeys[key]; isRoot {
+					// Only root cache hits can replace the task: they carry task-level
+					// output that parent tasks expect.
+					nonEmptySet[task] = struct{}{}
+					nonEmptyResults = append(nonEmptyResults, nonEmptyCachedTask{
+						task:      task,
+						cacheName: cacheName,
+						key:       key,
+					})
 				}
 			}
 		}
 	}
 
-	var asSlice []*Task
-	for task := range toEliminate {
-		asSlice = append(asSlice, task)
+	return emptyResults, nonEmptyResults
+}
+
+// wireCachedSources moves Sink streams of non-empty cached tasks from their
+// parent tasks' Sources into CachedSources, so that parent tasks read directly
+// from the cache instead of waiting for a network stream from the child task.
+func wireCachedSources(p *planner, nonEmptyResults []nonEmptyCachedTask) {
+	if len(nonEmptyResults) == 0 {
+		return
 	}
 
-	return asSlice
+	// Build stream ULID → cache info for fast lookup.
+	streamToCache := make(map[ulid.ULID]nonEmptyCachedTask, len(nonEmptyResults))
+	for _, info := range nonEmptyResults {
+		for _, streams := range info.task.Sinks {
+			for _, s := range streams {
+				streamToCache[s.ULID] = info
+			}
+		}
+	}
+
+	for _, root := range p.graph.Roots() {
+		_ = p.graph.Walk(root, func(task *Task) error {
+			for node, streams := range task.Sources {
+				// Group hashed keys by cache name so each CachedSource holds all
+				// keys for one backend. A slice is kept so the parent retains
+				// network streams that are not being replaced by cache.
+				byName := map[physical.TaskCacheName]*CachedSource{}
+				kept := streams[:0]
+				for _, s := range streams {
+					if info, ok := streamToCache[s.ULID]; ok {
+						cs := byName[info.cacheName]
+						if cs == nil {
+							cs = &CachedSource{CacheName: info.cacheName}
+							byName[info.cacheName] = cs
+						}
+						cs.Keys = append(cs.Keys, info.key)
+					} else {
+						kept = append(kept, s)
+					}
+				}
+				if len(byName) > 0 {
+					if task.CachedSources == nil {
+						task.CachedSources = make(map[physical.Node][]*CachedSource)
+					}
+					for _, cs := range byName {
+						task.CachedSources[node] = append(task.CachedSources[node], cs)
+					}
+				}
+				if len(kept) == 0 {
+					delete(task.Sources, node)
+				} else {
+					task.Sources[node] = kept
+				}
+			}
+			return nil
+		}, dag.PreOrderWalk)
+	}
 }
 
 // eliminateTask removes task from the planner graph and cleans up all stream
@@ -288,9 +403,11 @@ func eliminateTask(p *planner, task *Task) (totalTasksRemoved int) {
 	totalTasksRemoved++
 
 	for _, parent := range parents {
-		if len(parent.Sources) == 0 {
+		if len(parent.Sources) == 0 && len(parent.CachedSources) == 0 {
 			// Eliminate the parent recursively so the ancestors of this
 			// task are removed if all their sources are empty as well.
+			// The CachedSources check prevents cascading through parents
+			// that still have cached inputs to read from.
 			totalTasksRemoved += eliminateTask(p, parent)
 		}
 	}

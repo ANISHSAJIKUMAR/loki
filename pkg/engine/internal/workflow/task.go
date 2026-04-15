@@ -26,6 +26,12 @@ type Task struct {
 	// defined for nodes in the Fragment which write data across task boundaries.
 	Sinks map[physical.Node][]*Stream
 
+	// CachedSources maps physical nodes to cache entries they should read from
+	// directly instead of receiving data from a child task over a network stream.
+	// This is populated at plan time when a child task is eliminated because its
+	// cached result is known to be non-empty.
+	CachedSources map[physical.Node][]*CachedSource
+
 	// The maximum boundary of timestamps that the task can possibly emit.
 	// Does not account for predicates.
 	// MaxTimeRange is not read when executing a task fragment. It can be used
@@ -36,6 +42,17 @@ type Task struct {
 
 // ID returns the Task's ULID.
 func (t *Task) ID() ulid.ULID { return t.ULID }
+
+// CachedSource describes one or more cache entries that a parent task should
+// read directly instead of receiving data from child tasks over network streams.
+// All keys share the same cache backend (CacheName).
+type CachedSource struct {
+	// CacheName identifies which cache backend to use.
+	CacheName physical.TaskCacheName
+
+	// Keys are the hashed cache keys to fetch.
+	Keys []string
+}
 
 // A Stream is an abstract representation of how data flows across Task
 // boundaries. Each Stream has exactly one sender (a Task), and one receiver

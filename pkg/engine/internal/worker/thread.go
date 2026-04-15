@@ -167,51 +167,63 @@ func (t *thread) runJob(ctx context.Context, job *threadJob) {
 
 		GetExternalInputs: func(_ context.Context, node physical.Node) []executor.Pipeline {
 			streams := job.Task.Sources[node]
-			if len(streams) == 0 {
+			cachedSrcs := job.CachedSources
+
+			if len(streams) == 0 && len(cachedSrcs) == 0 {
 				return nil
 			}
 
-			// Create a single nodeSource for all streams. Having streams
-			// forward to a node source allows for backpressure to be applied
-			// based on the number of nodeSource (typically 1) rather than the
-			// number of source streams (unbounded).
-			//
-			// Binding the [streamSource] to the input in the loop below
-			// increases the reference count. As sources are closed, the
-			// reference count decreases. Once the reference count reaches 0,
-			// the nodeSource is closed, and reads return EOF.
-			input := new(nodeSource)
+			var pipelines []executor.Pipeline
 
-			var errs []error
+			if len(streams) > 0 {
+				// Create a single nodeSource for all streams. Having streams
+				// forward to a node source allows for backpressure to be applied
+				// based on the number of nodeSource (typically 1) rather than the
+				// number of source streams (unbounded).
+				//
+				// Binding the [streamSource] to the input in the loop below
+				// increases the reference count. As sources are closed, the
+				// reference count decreases. Once the reference count reaches 0,
+				// the nodeSource is closed, and reads return EOF.
+				input := new(nodeSource)
 
-			for _, stream := range streams {
-				source, found := job.Sources[stream.ULID]
-				if !found {
-					level.Warn(logger).Log("msg", "no source found for input stream", "stream_id", stream.ULID)
-					continue
+				var errs []error
+
+				for _, stream := range streams {
+					source, found := job.Sources[stream.ULID]
+					if !found {
+						level.Warn(logger).Log("msg", "no source found for input stream", "stream_id", stream.ULID)
+						continue
+					}
+
+					if err := source.Bind(input); err != nil && errors.Is(err, wire.ErrConnClosed) {
+						// Depending on load to workers, it's possible for a job to
+						// have some already-closed sources, such as if they got
+						// canceled due to short circuiting. This can be safely
+						// ignored.
+						level.Debug(logger).Log("msg", "skipping closed source", "source", stream.ULID)
+					} else if err != nil {
+						level.Error(logger).Log("msg", "failed to bind source", "err", err)
+						errs = append(errs, fmt.Errorf("binding source %s: %w", stream.ULID, err))
+					}
 				}
 
-				if err := source.Bind(input); err != nil && errors.Is(err, wire.ErrConnClosed) {
-					// Depending on load to workers, it's possible for a job to
-					// have some already-closed sources, such as if they got
-					// canceled due to short circuiting. This can be safely
-					// ignored.
-					level.Debug(logger).Log("msg", "skipping closed source", "source", stream.ULID)
-				} else if err != nil {
-					level.Error(logger).Log("msg", "failed to bind source", "err", err)
-					errs = append(errs, fmt.Errorf("binding source %s: %w", stream.ULID, err))
+				if len(errs) > 0 {
+					// Since we're returning an error pipeline, we need to close
+					// input so that writing to any already bound streams doesn't
+					// block.
+					input.Close()
+					return []executor.Pipeline{errorPipeline(errs)}
 				}
+
+				pipelines = append(pipelines, executor.NewObservedPipeline("nodeSource", nil, input))
 			}
 
-			if len(errs) > 0 {
-				// Since we're returning an error pipeline, we need to close
-				// input so that writing to any already bound streams doesn't
-				// block.
-				input.Close()
-				return []executor.Pipeline{errorPipeline(errs)}
+			for _, cs := range cachedSrcs {
+				pipelines = append(pipelines, executor.NewObservedPipeline("cachedSource", nil, cs))
 			}
 
-			return []executor.Pipeline{executor.NewObservedPipeline("nodeSource", nil, input)}
+			return pipelines
 		},
 	}
 

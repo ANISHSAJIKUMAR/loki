@@ -100,6 +100,7 @@ type TaskCacheConfig struct {
 	TaskResultMaxCacheableSize        flagext.Bytes `yaml:"task_result_max_cacheable_size" category:"experimental"`
 	DataObjScanResultMaxCacheableSize flagext.Bytes `yaml:"dataobjscan_result_max_cacheable_size" category:"experimental"`
 	PruneEmptyCachedTasks             bool          `yaml:"prune_empty_cached_tasks" category:"experimental"`
+	PruneCachedTasks                   bool          `yaml:"prune_cached_tasks" category:"experimental"`
 	TaskPruningCacheFetchBatchSize    int           `yaml:"task_pruning_cache_fetch_batch_size" category:"experimental"`
 }
 
@@ -112,6 +113,8 @@ func (cfg *TaskCacheConfig) RegisterFlagsWithPrefix(prefix string, f *flag.FlagS
 		"Experimental: Maximum size for a DataObjScan result to be cacheable. 0 means only empty responses are cached.")
 	f.BoolVar(&cfg.PruneEmptyCachedTasks, prefix+"prune-empty-cached-tasks", false,
 		"Experimental: When enabled, the scheduler checks cached results at plan time and prunes tasks whose cached result is known to be empty.")
+	f.BoolVar(&cfg.PruneCachedTasks, prefix+"prune-cached-tasks", false,
+		"Experimental: When enabled, tasks with a non-empty cache hit are eliminated at plan time. Parent tasks read directly from the cache instead of scheduling the child task.")
 	f.IntVar(&cfg.TaskPruningCacheFetchBatchSize, prefix+"task-pruning-cache-fetch-batch-size", 5000,
 		"Experimental: Maximum number of cache keys fetched per batch when pruning empty cached tasks at plan time. 0 means unlimited (single batch).")
 }
@@ -519,6 +522,7 @@ func (e *Engine) buildWorkflow(ctx context.Context, tenantID string, logger log.
 		MaxDataObjScanCacheSize:        uint64(e.cfg.Executor.TaskResultsCache.DataObjScanResultMaxCacheableSize),
 		CacheCompression:               e.cfg.Executor.TaskResultsCache.Compression,
 		PruneEmptyCachedTasks:          e.cfg.Executor.TaskResultsCache.PruneEmptyCachedTasks,
+		PruneCachedTasks:                e.cfg.Executor.TaskResultsCache.PruneCachedTasks,
 		TaskPruningCacheFetchBatchSize: e.cfg.Executor.TaskResultsCache.TaskPruningCacheFetchBatchSize,
 		TaskCacheRegistry:              e.taskCaches,
 
