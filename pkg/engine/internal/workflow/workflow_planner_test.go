@@ -222,21 +222,21 @@ func Test_planWorkflow(t *testing.T) {
 				Targets: []*physical.ScanTarget{
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "a",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
-						},
+						Location:     "a",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
+					},
 					},
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "b",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(20, 0).UTC(), End: time.Unix(60, 0).UTC()},
-						},
+						Location:     "b",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(20, 0).UTC(), End: time.Unix(60, 0).UTC()},
+					},
 					},
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "c",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(0, 0).UTC(), End: time.Unix(50, 0).UTC()},
-						},
+						Location:     "c",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(0, 0).UTC(), End: time.Unix(50, 0).UTC()},
+					},
 					},
 				},
 			})
@@ -537,16 +537,16 @@ func Test_planWorkflow(t *testing.T) {
 			Targets: []*physical.ScanTarget{
 				{
 					Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-						Location:     "a",
-						MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
-						Predicates: []physical.Expression{
-							&physical.BinaryExpr{
-								Left:  &physical.ColumnExpr{Ref: semconv.ColumnIdentError.ColumnRef()},
-								Right: physical.NewLiteral(""),
-								Op:    types.BinaryOpNeq,
-							},
+					Location:     "a",
+					MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
+					Predicates: []physical.Expression{
+						&physical.BinaryExpr{
+							Left:  &physical.ColumnExpr{Ref: semconv.ColumnIdentError.ColumnRef()},
+							Right: physical.NewLiteral(""),
+							Op:    types.BinaryOpNeq,
 						},
 					},
+				},
 				},
 			},
 		})
@@ -604,23 +604,23 @@ func Test_planWorkflow(t *testing.T) {
 				Targets: []*physical.ScanTarget{
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "a",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
-							Predicates:   []physical.Expression{predA},
-						},
+						Location:     "a",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(10, 0).UTC(), End: time.Unix(50, 0).UTC()},
+						Predicates:   []physical.Expression{predA},
+					},
 					},
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "b",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(20, 0).UTC(), End: time.Unix(60, 0).UTC()},
-							Predicates:   []physical.Expression{predB},
-						},
+						Location:     "b",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(20, 0).UTC(), End: time.Unix(60, 0).UTC()},
+						Predicates:   []physical.Expression{predB},
+					},
 					},
 					{
 						Type: physical.ScanTypeDataObject, DataObject: &physical.DataObjScan{
-							Location:     "c",
-							MaxTimeRange: physical.TimeRange{Start: time.Unix(0, 0).UTC(), End: time.Unix(40, 0).UTC()},
-						},
+						Location:     "c",
+						MaxTimeRange: physical.TimeRange{Start: time.Unix(0, 0).UTC(), End: time.Unix(40, 0).UTC()},
+					},
 					},
 				},
 			})
@@ -917,7 +917,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 		{
 			// Both task-level cache keys return non-empty with pruneCachedTasks=true →
 			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=2.
-			name:        "cache non-empty",
+			name: "cache non-empty",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
 				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
@@ -989,7 +989,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 		{
 			// Task "a" returns empty, task "b" returns non-empty with pruneCachedTasks=true →
 			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=1.
-			name:        "cache one empty one non-empty",
+			name: "cache one empty one non-empty",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheLogsScanRangeAggr]: emptyResultPayload(),
 				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
@@ -1007,7 +1007,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 			// Scan-level cache non-empty should NOT eliminate the task: the parent
 			// expects task-level (aggregated) results, not raw scan data.
 			// Plan is identical to the full base graph.
-			name:        "cache non-empty at scan",
+			name: "cache non-empty at scan",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheDataObjScanResult]: nonEmptyResultPayload(),
 			},
@@ -1017,7 +1017,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 			// Task "a" is a cache miss → stays as network stream source.
 			// Task "b" is non-empty with pruneCachedTasks=true → eliminated; root gets @cachedSource keys=1.
 			// Root shows both @source (task "a" stream) and @cachedSource (task "b" result).
-			name:        "cache one miss one non-empty",
+			name: "cache one miss one non-empty",
 			payloads: map[string][]byte{
 				tasks[2][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
 			},

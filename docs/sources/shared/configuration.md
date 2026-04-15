@@ -371,6 +371,12 @@ query_engine:
     # CLI flag: -query-engine.task-results-cache.prune-empty-cached-tasks
     [prune_empty_cached_tasks: <boolean> | default = false]
 
+    # Experimental: When enabled, tasks with a non-empty cache hit are
+    # eliminated at plan time. Parent tasks read directly from the cache instead
+    # of scheduling the child task.
+    # CLI flag: -query-engine.task-results-cache.prune-cached-tasks
+    [prune_cached_tasks: <boolean> | default = false]
+
     # Experimental: Maximum number of cache keys fetched per batch when pruning
     # empty cached tasks at plan time. 0 means unlimited (single batch).
     # CLI flag: -query-engine.task-results-cache.task-pruning-cache-fetch-batch-size
