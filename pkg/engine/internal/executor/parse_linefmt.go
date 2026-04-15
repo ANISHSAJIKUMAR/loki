@@ -137,8 +137,7 @@ func (lf *LineFormatter) Process(line string, input arrow.RecordBatch, result ma
 	}
 
 	if err := lf.Execute(lf.buf, m); err != nil {
-		result[types.ColumnNameError] = "TemplateFormatErr " + err.Error()
-		return line, nil
+		return line, err
 	}
 	result[types.ColumnNameBuiltinMessage] = lf.buf.String()
 
