@@ -107,6 +107,7 @@ func (lf *LineFormatter) Process(line string, input arrow.RecordBatch, result ma
 			}
 		}
 		if simpleKeyIdx < 0 {
+			result[types.ColumnNameBuiltinMessage] = ""
 			return "", nil
 		}
 		result[types.ColumnNameBuiltinMessage] = input.Column(simpleKeyIdx).ValueStr(0)

@@ -94,3 +94,31 @@ func TestLinefmtParser_Process(t *testing.T) {
 		})
 	}
 }
+
+func TestLinefmtParser_ProcessSimpleKeyMissingSetsMessage(t *testing.T) {
+	schema := arrow.NewSchema(
+		[]arrow.Field{
+			semconv.FieldFromIdent(semconv.ColumnIdentMessage, false),
+			semconv.FieldFromIdent(semconv.ColumnIdentTimestamp, false),
+		},
+		nil, // No metadata
+	)
+	logBuilder := array.NewStringBuilder(memory.DefaultAllocator)
+	tsBuilder := array.NewTimestampBuilder(memory.DefaultAllocator, &arrow.TimestampType{Unit: arrow.Nanosecond, TimeZone: "UTC"})
+
+	timestamp := time.Now().UTC()
+	logBuilder.AppendValues([]string{"line"}, nil)
+	tsBuilder.AppendValues([]arrow.Timestamp{arrow.Timestamp(timestamp.UnixNano())}, nil)
+
+	recordBatch := array.NewRecordBatch(schema, []arrow.Array{logBuilder.NewArray(), tsBuilder.NewArray()}, 1)
+
+	parser, err := NewFormatter("{{.namespace}}")
+	require.NoError(t, err)
+
+	result := map[string]string{}
+	output, err := parser.Process("line", recordBatch, result)
+	require.NoError(t, err)
+	require.Equal(t, "", output)
+	require.Contains(t, result, types.ColumnNameBuiltinMessage)
+	require.Equal(t, "", result[types.ColumnNameBuiltinMessage])
+}
