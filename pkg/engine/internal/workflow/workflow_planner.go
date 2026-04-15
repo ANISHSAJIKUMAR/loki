@@ -149,7 +149,7 @@ func pruneCachedTasks(p *planner, caches executor.TaskCacheRegistry, batchSize i
 	var tasksRemoved int
 	if pruneEmpty {
 		for _, task := range emptyResults {
-			tasksRemoved += eliminateTask(p, task)
+			tasksRemoved += eliminateTask(p, task, eliminationReasonEmpty)
 		}
 	}
 	if pruneNonEmpty {
@@ -157,7 +157,7 @@ func pruneCachedTasks(p *planner, caches executor.TaskCacheRegistry, batchSize i
 		// eliminateTask's Sources-cleanup loop finds the stream already gone.
 		wireCachedSources(p, nonEmptyResults)
 		for _, info := range nonEmptyResults {
-			tasksRemoved += eliminateTask(p, info.task)
+			tasksRemoved += eliminateTask(p, info.task, eliminationReasonNonEmpty)
 		}
 	}
 
@@ -380,7 +380,7 @@ func wireCachedSources(p *planner, nonEmptyResults []nonEmptyCachedTask) {
 // references. Each sink stream of task is removed from the Sources maps of
 // parent tasks and from planner.streamWriters. Parents that reach zero sources
 // after the removal are also eliminated.
-func eliminateTask(p *planner, task *Task) (totalTasksRemoved int) {
+func eliminateTask(p *planner, task *Task, reason string) (totalTasksRemoved int) {
 	parents := p.graph.Parents(task)
 
 	for _, sinkStreams := range task.Sinks {
@@ -399,7 +399,7 @@ func eliminateTask(p *planner, task *Task) (totalTasksRemoved int) {
 	}
 
 	p.graph.Eliminate(task)
-	eliminatedCachedTasksTotal.Inc()
+	eliminatedCachedTasksTotal.WithLabelValues(reason).Inc()
 	totalTasksRemoved++
 
 	for _, parent := range parents {
@@ -408,7 +408,7 @@ func eliminateTask(p *planner, task *Task) (totalTasksRemoved int) {
 			// task are removed if all their sources are empty as well.
 			// The CachedSources check prevents cascading through parents
 			// that still have cached inputs to read from.
-			totalTasksRemoved += eliminateTask(p, parent)
+			totalTasksRemoved += eliminateTask(p, parent, reason)
 		}
 	}
 

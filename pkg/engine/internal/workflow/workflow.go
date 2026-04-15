@@ -26,6 +26,11 @@ import (
 	"github.com/grafana/loki/v3/pkg/xcap"
 )
 
+const (
+	eliminationReasonEmpty    = "empty"
+	eliminationReasonNonEmpty = "non_empty"
+)
+
 var (
 	tracer = otel.Tracer("pkg/engine/internal/workflow")
 
@@ -34,10 +39,10 @@ var (
 		Help: "Total number of tasks preemptively canceled by short circuiting.",
 	})
 
-	eliminatedCachedTasksTotal = promauto.NewCounter(prometheus.CounterOpts{
+	eliminatedCachedTasksTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "loki_engine_v2_task_cached_eliminated_total",
-		Help: "Total number of tasks eliminated before execution because their cached result was empty.",
-	})
+		Help: "Total number of tasks eliminated before execution due to a cache hit.",
+	}, []string{"reason"})
 )
 
 // Options configures a [Workflow].
