@@ -167,9 +167,8 @@ func (t *thread) runJob(ctx context.Context, job *threadJob) {
 
 		GetExternalInputs: func(_ context.Context, node physical.Node) []executor.Pipeline {
 			streams := job.Task.Sources[node]
-			cachedSrcs := job.CachedSources
 
-			if len(streams) == 0 && len(cachedSrcs) == 0 {
+			if len(streams) == 0 && job.CachedSources == nil {
 				return nil
 			}
 
@@ -219,8 +218,8 @@ func (t *thread) runJob(ctx context.Context, job *threadJob) {
 				pipelines = append(pipelines, executor.NewObservedPipeline("nodeSource", nil, input))
 			}
 
-			for _, cs := range cachedSrcs {
-				pipelines = append(pipelines, executor.NewObservedPipeline("cachedSource", nil, cs))
+			if job.CachedSources != nil {
+				pipelines = append(pipelines, executor.NewObservedPipeline("cachedSource", nil, job.CachedSources))
 			}
 
 			return pipelines

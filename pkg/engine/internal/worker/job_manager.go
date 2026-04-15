@@ -25,7 +25,7 @@ type threadJob struct {
 
 	Sources       map[ulid.ULID]*streamSource  // Sources to read task data from.
 	Sinks         map[ulid.ULID]*streamSink    // Sinks to write task data to.
-	CachedSources []*cachedPipeline            // Cached sources to read from instead of child tasks.
+	CachedSources *cachedPipeline              // Cached sources to read from instead of child tasks.
 
 	Close func() // Close function to clean up resources for the job.
 }

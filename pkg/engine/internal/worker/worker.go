@@ -547,19 +547,23 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 		}
 	}
 
-	var cachedSources []*cachedPipeline
+	var cp *cachedPipeline
 	for _, nodeSrcs := range msg.Task.CachedSources {
 		for _, cs := range nodeSrcs {
 			c, cacheStats, err := w.taskCaches.GetForType(cs.CacheName)
 			if err != nil {
 				return nil, fmt.Errorf("cached source %q unavailable: %w", cs.CacheName, err)
 			}
-			cachedSources = append(cachedSources, &cachedPipeline{
-				cache:     c,
-				keys:      cs.Keys,
-				batchSize: w.config.CachedSourceFetchBatchSize,
-				logger:    logger,
-				stats:     cacheStats,
+			if cp == nil {
+				cp = &cachedPipeline{
+					batchSize: w.config.CachedSourceFetchBatchSize,
+					logger:    logger,
+				}
+			}
+			cp.entries = append(cp.entries, &cachedEntry{
+				cache: c,
+				keys:  cs.Keys,
+				stats: cacheStats,
 			})
 		}
 	}
@@ -584,7 +588,7 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 
 		Sources:       sources,
 		Sinks:         sinks,
-		CachedSources: cachedSources,
+		CachedSources: cp,
 
 		Close: func() {
 			w.resourcesMut.Lock()
