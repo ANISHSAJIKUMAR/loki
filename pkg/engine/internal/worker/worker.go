@@ -550,7 +550,7 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 	var cachedSources []*cachedPipeline
 	for _, nodeSrcs := range msg.Task.CachedSources {
 		for _, cs := range nodeSrcs {
-			c, _, err := w.taskCaches.GetForType(cs.CacheName)
+			c, cacheStats, err := w.taskCaches.GetForType(cs.CacheName)
 			if err != nil {
 				return nil, fmt.Errorf("cached source %q unavailable: %w", cs.CacheName, err)
 			}
@@ -558,6 +558,8 @@ func (w *Worker) newJob(ctx context.Context, scheduler *wire.Peer, logger log.Lo
 				cache:     c,
 				keys:      cs.Keys,
 				batchSize: w.config.CachedSourceFetchBatchSize,
+				logger:    logger,
+				stats:     cacheStats,
 			})
 		}
 	}
