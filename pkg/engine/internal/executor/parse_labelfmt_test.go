@@ -94,3 +94,39 @@ func TestTokenizeLabelFmt(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenizeLabelFmt_InvalidTimestampReturnsError(t *testing.T) {
+	schema := arrow.NewSchema(
+		[]arrow.Field{
+			semconv.FieldFromIdent(semconv.ColumnIdentMessage, false),
+			semconv.FieldFromIdent(semconv.ColumnIdentTimestamp, false),
+			semconv.FieldFromIdent(semconv.NewIdentifier("namespace", types.ColumnTypeMetadata, types.Loki.String), false),
+		},
+		nil, // No metadata
+	)
+
+	logBuilder := array.NewStringBuilder(memory.DefaultAllocator)
+	tsBuilder := array.NewTimestampBuilder(memory.DefaultAllocator, &arrow.TimestampType{Unit: arrow.Nanosecond, TimeZone: "UTC"})
+	namespaceBuilder := array.NewStringBuilder(memory.DefaultAllocator)
+
+	logBuilder.Append("this is my test line of logs")
+	tsBuilder.AppendNull()
+	namespaceBuilder.Append("dev")
+
+	logArray := logBuilder.NewArray()
+	tsArray := tsBuilder.NewArray()
+	namespaceArray := namespaceBuilder.NewArray()
+	columns := []arrow.Array{logArray, tsArray, namespaceArray}
+	recordBatch := array.NewRecordBatch(schema, columns, 1)
+
+	labelFmts := []log.LabelFmt{{Name: "foo", Value: "namespace", Rename: true}}
+	decoder, err := log.NewLabelsFormatter(labelFmts)
+	require.NoError(t, err)
+
+	var result map[string]string
+	require.NotPanics(t, func() {
+		result, err = tokenizeLabelfmt(recordBatch, "this is my test line of logs", decoder, labelFmts)
+	})
+	require.Nil(t, result)
+	require.Error(t, err)
+}
