@@ -65,15 +65,20 @@ func newFlushCommitter(
 	}
 }
 
-// Flush the data object builder and, if successful, commit the offset.
-func (c *flushCommitterImpl) Flush(ctx context.Context, builder builder, reason string, offset int64, earliestRecordTime time.Time) error {
-	objectPath, err := c.flusher.Flush(ctx, builder, reason)
-	if err != nil {
-		return fmt.Errorf("failed to flush data object: %w", err)
+// Flush multiple data object builders and, if successful, commit the offset.
+func (c *flushCommitterImpl) Flush(ctx context.Context, builders []builder, reason string, offset int64) error {
+	for _, b := range builders {
+		objectPath, err := c.flusher.Flush(ctx, b, reason)
+		if err != nil {
+			return fmt.Errorf("failed to flush data object: %w", err)
+		}
+		// TODO(ivkalita): we can produce metastore events for all the flushed logs objects in a batch.
+		//  I'm keeping it one-after-another for simplicity for now.
+		if err := c.emitEvent(ctx, objectPath, b.EarliestRecordTime()); err != nil {
+			return fmt.Errorf("failed to emit metastore event: %w", err)
+		}
 	}
-	if err := c.emitEvent(ctx, objectPath, earliestRecordTime); err != nil {
-		return fmt.Errorf("failed to emit metastore event: %w", err)
-	}
+
 	if err := c.commit(ctx, offset); err != nil {
 		c.commitFailures.Inc()
 		return fmt.Errorf("failed to commit data object: %w", err)

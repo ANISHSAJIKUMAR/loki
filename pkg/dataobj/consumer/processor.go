@@ -22,22 +22,30 @@ import (
 
 // A builder allows mocking of [logsobj.Builder] in tests.
 type builder interface {
-	Append(tenant string, stream logproto.Stream) error
+	Append(tenant string, stream logproto.Stream, recTime time.Time) error
 	GetEstimatedSize() int
 	Flush() (*dataobj.Object, io.Closer, error)
 	TimeRanges() []multitenancy.TimeRange
+	EarliestRecordTime() time.Time
 	CopyAndSort(ctx context.Context, obj *dataobj.Object) (*dataobj.Object, io.Closer, error)
+}
+
+type builderGroup interface {
+	Append(tenant string, stream logproto.Stream, recTime time.Time) error
+	GetEstimatedSize() int
+	Reset()
+	GetBuilders() []builder
 }
 
 // A flushCommitter allows mocking of flushes in tests.
 type flushCommitter interface {
-	Flush(ctx context.Context, builder builder, reason string, offset int64, earliestRecordTime time.Time) error
+	Flush(ctx context.Context, builders []builder, reason string, offset int64) error
 }
 
 // A processor receives records and builds data objects from them.
 type processor struct {
 	*services.BasicService
-	builder        builder
+	builder        builderGroup
 	decoder        *kafka.Decoder
 	records        chan *kgo.Record
 	flushCommitter flushCommitter
@@ -69,20 +77,12 @@ type processor struct {
 	// idle timeout. It must be reset after each flush.
 	lastAppend time.Time
 
-	// earliestRecordTime tracks the timestamp of the earliest record appended
-	// to the data object builder. It is required for the metastore index.
-	earliestRecordTime time.Time
-
-	// timePartitionedEstimates counts how many data objects we would build
-	// per flush with 12 hour windows.
-	timePartitionedEstimates map[time.Time]struct{}
-
 	metrics *metrics
 	logger  log.Logger
 }
 
 func newProcessor(
-	builder builder,
+	builder builderGroup,
 	records chan *kgo.Record,
 	flushCommitter flushCommitter,
 	idleFlushTimeout time.Duration,
@@ -95,15 +95,14 @@ func newProcessor(
 		panic(err)
 	}
 	p := &processor{
-		builder:                  builder,
-		decoder:                  decoder,
-		records:                  records,
-		flushCommitter:           flushCommitter,
-		idleFlushTimeout:         idleFlushTimeout,
-		maxBuilderAge:            maxBuilderAge,
-		metrics:                  newMetrics(reg),
-		logger:                   logger,
-		timePartitionedEstimates: make(map[time.Time]struct{}),
+		builder:          builder,
+		decoder:          decoder,
+		records:          records,
+		flushCommitter:   flushCommitter,
+		idleFlushTimeout: idleFlushTimeout,
+		maxBuilderAge:    maxBuilderAge,
+		metrics:          newMetrics(reg),
+		logger:           logger,
 	}
 	p.BasicService = services.NewBasicService(p.starting, p.running, p.stopping)
 	return p
@@ -159,10 +158,6 @@ func (p *processor) processRecord(ctx context.Context, rec *kgo.Record) error {
 	now := time.Now()
 	p.observeRecord(rec, now)
 
-	// Find the 12 hour window.
-	window := rec.Timestamp.UTC().Truncate(12 * time.Hour)
-	p.timePartitionedEstimates[window] = struct{}{}
-
 	// Try to decode the stream in the record.
 	tenant := string(rec.Key)
 	stream, err := p.decoder.DecodeWithoutLabels(rec.Value)
@@ -177,21 +172,18 @@ func (p *processor) processRecord(ctx context.Context, rec *kgo.Record) error {
 		}
 	}
 
-	if err := p.builder.Append(tenant, stream); err != nil {
+	if err := p.builder.Append(tenant, stream, rec.Timestamp); err != nil {
 		if !errors.Is(err, logsobj.ErrBuilderFull) {
 			return fmt.Errorf("failed to append stream: %w", err)
 		}
 		if err := p.flush(ctx, flushReasonBuilderFull); err != nil {
 			return fmt.Errorf("failed to flush and commit: %w", err)
 		}
-		if err := p.builder.Append(tenant, stream); err != nil {
+		if err := p.builder.Append(tenant, stream, rec.Timestamp); err != nil {
 			return fmt.Errorf("failed to append stream after flushing: %w", err)
 		}
 	}
 
-	if p.earliestRecordTime.IsZero() || rec.Timestamp.Before(p.earliestRecordTime) {
-		p.earliestRecordTime = rec.Timestamp
-	}
 	if p.firstAppend.IsZero() {
 		p.firstAppend = now
 	}
@@ -240,13 +232,14 @@ func (p *processor) needsIdleFlush() bool {
 func (p *processor) flush(ctx context.Context, reason string) error {
 	defer func() {
 		// Reset the state to prepare for building the next data object.
-		p.earliestRecordTime = time.Time{}
 		p.firstAppend = time.Time{}
 		p.lastAppend = time.Time{}
-		clear(p.timePartitionedEstimates)
+		p.builder.Reset()
 	}()
-	p.metrics.timePartitionEstimate.Add(float64(len(p.timePartitionedEstimates)))
-	return p.flushCommitter.Flush(ctx, p.builder, reason, p.lastOffset, p.earliestRecordTime)
+
+	timeWindowedBuilders := p.builder.GetBuilders()
+	p.metrics.timePartitionEstimate.Add(float64(len(timeWindowedBuilders)))
+	return p.flushCommitter.Flush(ctx, timeWindowedBuilders, reason, p.lastOffset)
 }
 
 func (p *processor) observeRecord(rec *kgo.Record, now time.Time) {
