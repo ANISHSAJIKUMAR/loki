@@ -409,7 +409,7 @@ func (c *protobufCodec) nodeStreamMapFromPbNodeStreamList(pbMap map[string]*wire
 	return result, nil
 }
 
-func (c *protobufCodec) cachedSourcesFromPb(pbMap map[string]*wirepb.CachedSourceList, fragment *physical.Plan) (map[physical.Node][]*workflow.CachedSource, error) {
+func (c *protobufCodec) cachedSourcesFromPb(pbMap map[string]*wirepb.CachedSources, fragment *physical.Plan) (map[physical.Node]workflow.CachedSources, error) {
 	if len(pbMap) == 0 {
 		return nil, nil
 	}
@@ -419,8 +419,8 @@ func (c *protobufCodec) cachedSourcesFromPb(pbMap map[string]*wirepb.CachedSourc
 		nodeByID[node.ID()] = node
 	}
 
-	result := make(map[physical.Node][]*workflow.CachedSource, len(pbMap))
-	for nodeIDStr, list := range pbMap {
+	result := make(map[physical.Node]workflow.CachedSources, len(pbMap))
+	for nodeIDStr, cs := range pbMap {
 		nodeID, err := ulid.Parse(nodeIDStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid cached-source node ID %q: %w", nodeIDStr, err)
@@ -429,14 +429,7 @@ func (c *protobufCodec) cachedSourcesFromPb(pbMap map[string]*wirepb.CachedSourc
 		if !ok {
 			return nil, fmt.Errorf("cached-source node ID %q not found in fragment", nodeIDStr)
 		}
-		srcs := make([]*workflow.CachedSource, 0, len(list.CachedSources))
-		for _, e := range list.CachedSources {
-			srcs = append(srcs, &workflow.CachedSource{
-				CacheName: e.CacheName,
-				Keys:      e.Keys,
-			})
-		}
-		result[node] = srcs
+		result[node] = cs.CachedSource
 	}
 	return result, nil
 }
@@ -619,10 +612,7 @@ func (c *protobufCodec) taskToPbTask(from *workflow.Task) (*wirepb.Task, error) 
 		return nil, fmt.Errorf("failed to unmarshal sinks: %w", err)
 	}
 
-	cachedSources, err := c.cachedSourcesToPb(from.CachedSources)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal cached sources: %w", err)
-	}
+	cachedSources := c.cachedSourcesToPb(from.CachedSources)
 
 	return &wirepb.Task{
 		Ulid:          protoUlid.ULID(from.ULID),
@@ -721,20 +711,13 @@ func (c *protobufCodec) nodeStreamMapToPbNodeStreamList(nodeMap map[physical.Nod
 	return result, nil
 }
 
-func (c *protobufCodec) cachedSourcesToPb(srcs map[physical.Node][]*workflow.CachedSource) (map[string]*wirepb.CachedSourceList, error) {
+func (c *protobufCodec) cachedSourcesToPb(srcs map[physical.Node]workflow.CachedSources) map[string]*wirepb.CachedSources {
 	if len(srcs) == 0 {
-		return nil, nil
+		return nil
 	}
-	result := make(map[string]*wirepb.CachedSourceList, len(srcs))
-	for node, list := range srcs {
-		pbList := make([]*wirepb.CachedSource, 0, len(list))
-		for _, s := range list {
-			pbList = append(pbList, &wirepb.CachedSource{
-				CacheName: s.CacheName,
-				Keys:      s.Keys,
-			})
-		}
-		result[node.ID().String()] = &wirepb.CachedSourceList{CachedSources: pbList}
+	result := make(map[string]*wirepb.CachedSources, len(srcs))
+	for node, cs := range srcs {
+		result[node.ID().String()] = &wirepb.CachedSources{CachedSource: cs}
 	}
-	return result, nil
+	return result
 }

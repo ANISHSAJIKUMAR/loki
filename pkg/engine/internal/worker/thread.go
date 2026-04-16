@@ -74,14 +74,13 @@ func (s threadState) String() string {
 
 // thread represents a worker thread that executes one task at a time.
 type thread struct {
-	BatchSize                  int64
-	PrefetchBytes              int64
-	CachedSourceFetchBatchSize int
-	Bucket                     objstore.Bucket
-	Metastore                  metastore.Metastore
-	Logger                     log.Logger
-	StreamFilterer             executor.RequestStreamFilterer
-	TaskCaches                 executor.TaskCacheRegistry
+	BatchSize      int64
+	PrefetchBytes  int64
+	Bucket         objstore.Bucket
+	Metastore      metastore.Metastore
+	Logger         log.Logger
+	StreamFilterer executor.RequestStreamFilterer
+	TaskCaches     executor.TaskCacheRegistry
 
 	Metrics    *metrics
 	JobManager *jobManager
@@ -216,7 +215,7 @@ func (t *thread) runJob(ctx context.Context, job *threadJob) {
 
 			if len(nodeCachedSrcs) > 0 {
 				input.Add(1)
-				go drainCachedSources(fnCtx, input, nodeCachedSrcs, t.CachedSourceFetchBatchSize, t.TaskCaches, logger)
+				go drainCachedSources(fnCtx, input, nodeCachedSrcs, logger)
 			}
 
 			return []executor.Pipeline{executor.NewObservedPipeline("nodeSource", nil, input)}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dustin/go-humanize"
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
 	"github.com/oklog/ulid/v2"
@@ -164,12 +165,17 @@ func pruneCachedTasks(p *planner, caches executor.TaskCacheRegistry, batchSize i
 	// Log the number of tasks removed. Note that if removed_tasks is bigger than to_eliminate
 	// then, (removed_tasks-to_eliminate) parents were removed because all their children were removed.
 	if tasksRemoved > 0 {
+		var nonEmptyBytes int
+		for _, r := range nonEmptyResults {
+			nonEmptyBytes += len(r.buf)
+		}
 		level.Debug(logger).Log(
 			"msg", "pruned cached tasks from workflow",
 			"total_tasks", taskCount,
 			"removed_tasks", tasksRemoved,
 			"empty_hits", len(emptyResults),
 			"non_empty_hits", len(nonEmptyResults),
+			"non_empty_bytes", humanize.Bytes(uint64(nonEmptyBytes)),
 			"elapsed", time.Since(start),
 		)
 	}
@@ -237,11 +243,10 @@ func collectCacheKeys(p *planner, caches executor.TaskCacheRegistry, logger log.
 }
 
 // nonEmptyCachedTask holds a task whose cached result is a non-empty hit along
-// with the cache location needed to serve that result to parent tasks.
+// with the pre-fetched encoded buffer to serve to parent tasks.
 type nonEmptyCachedTask struct {
-	task      *Task
-	cacheName physical.TaskCacheName
-	key       string // pre-hashed cache key
+	task *Task
+	buf  []byte // pre-fetched encoded cache entry
 }
 
 // classifyTasksByCacheHit fetches cache keys in batches per cache name and splits
@@ -307,9 +312,8 @@ func classifyTasksByCacheHit(
 					// output that parent tasks expect.
 					nonEmptySet[task] = struct{}{}
 					nonEmptyResults = append(nonEmptyResults, nonEmptyCachedTask{
-						task:      task,
-						cacheName: cacheName,
-						key:       key,
+						task: task,
+						buf:  bufs[i],
 					})
 				}
 			}
@@ -320,19 +324,20 @@ func classifyTasksByCacheHit(
 }
 
 // wireCachedSources moves Sink streams of non-empty cached tasks from their
-// parent tasks' Sources into CachedSources, so that parent tasks read directly
-// from the cache instead of waiting for a network stream from the child task.
+// parent tasks' Sources into CachedSources, so that parent tasks decode the
+// pre-fetched buffers directly instead of waiting for a network stream from the
+// child task.
 func wireCachedSources(p *planner, nonEmptyResults []nonEmptyCachedTask) {
 	if len(nonEmptyResults) == 0 {
 		return
 	}
 
-	// Build stream ULID → cache info for fast lookup.
-	streamToCache := make(map[ulid.ULID]nonEmptyCachedTask, len(nonEmptyResults))
+	// Build stream ULID → pre-fetched buffer for fast lookup.
+	streamToBuf := make(map[ulid.ULID][]byte, len(nonEmptyResults))
 	for _, info := range nonEmptyResults {
 		for _, streams := range info.task.Sinks {
 			for _, s := range streams {
-				streamToCache[s.ULID] = info
+				streamToBuf[s.ULID] = info.buf
 			}
 		}
 	}
@@ -340,30 +345,20 @@ func wireCachedSources(p *planner, nonEmptyResults []nonEmptyCachedTask) {
 	for _, root := range p.graph.Roots() {
 		_ = p.graph.Walk(root, func(task *Task) error {
 			for node, streams := range task.Sources {
-				// Group hashed keys by cache name so each CachedSource holds all
-				// keys for one backend. A slice is kept so the parent retains
-				// network streams that are not being replaced by cache.
-				byName := map[physical.TaskCacheName]*CachedSource{}
 				kept := streams[:0]
+				var bufs [][]byte
 				for _, s := range streams {
-					if info, ok := streamToCache[s.ULID]; ok {
-						cs := byName[info.cacheName]
-						if cs == nil {
-							cs = &CachedSource{CacheName: info.cacheName}
-							byName[info.cacheName] = cs
-						}
-						cs.Keys = append(cs.Keys, info.key)
+					if buf, ok := streamToBuf[s.ULID]; ok {
+						bufs = append(bufs, buf)
 					} else {
 						kept = append(kept, s)
 					}
 				}
-				if len(byName) > 0 {
+				if len(bufs) > 0 {
 					if task.CachedSources == nil {
-						task.CachedSources = make(map[physical.Node][]*CachedSource)
+						task.CachedSources = make(map[physical.Node]CachedSources)
 					}
-					for _, cs := range byName {
-						task.CachedSources[node] = append(task.CachedSources[node], cs)
-					}
+					task.CachedSources[node] = append(task.CachedSources[node], bufs...)
 				}
 				if len(kept) == 0 {
 					delete(task.Sources, node)

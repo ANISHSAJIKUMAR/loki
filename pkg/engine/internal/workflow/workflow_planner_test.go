@@ -916,7 +916,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 		},
 		{
 			// Both task-level cache keys return non-empty with pruneCachedTasks=true →
-			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=2.
+			// both leaves eliminated; root gets @cachedSource buffers=2.
 			name: "cache non-empty",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheLogsScanRangeAggr]: nonEmptyResultPayload(),
@@ -928,7 +928,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 │
 │ Batching batch_size=500
 │ └── VectorAggregation operation=sum group_by=()
-│         └── @cachedSource cache=logscan-rangeaggr keys=2
+│         └── @cachedSource buffers=2 size=18 B
 └`,
 		},
 		{
@@ -988,7 +988,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 		},
 		{
 			// Task "a" returns empty, task "b" returns non-empty with pruneCachedTasks=true →
-			// both leaves eliminated; root gets @cachedSource cache=logscan-rangeaggr keys=1.
+			// both leaves eliminated; root gets @cachedSource buffers=1.
 			name: "cache one empty one non-empty",
 			payloads: map[string][]byte{
 				tasks[1][physical.TaskCacheLogsScanRangeAggr]: emptyResultPayload(),
@@ -1000,7 +1000,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 │
 │ Batching batch_size=500
 │ └── VectorAggregation operation=sum group_by=()
-│         └── @cachedSource cache=logscan-rangeaggr keys=1
+│         └── @cachedSource buffers=1 size=9 B
 └`,
 		},
 		{
@@ -1028,7 +1028,7 @@ func Test_eliminateEmptyCachedTasks(t *testing.T) {
 │ Batching batch_size=500
 │ └── VectorAggregation operation=sum group_by=()
 │         ├── @source stream=00000000000000000000000003
-│         └── @cachedSource cache=logscan-rangeaggr keys=1
+│         └── @cachedSource buffers=1 size=9 B
 └
 ┌ Task 00000000000000000000000002
 │ @max_time_range start=1970-01-01T00:00:05Z end=1970-01-01T00:00:45Z

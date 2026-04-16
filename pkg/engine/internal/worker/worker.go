@@ -88,11 +88,6 @@ type Config struct {
 
 	// TaskCaches is an optional registry of backing caches for task results.
 	TaskCaches executor.TaskCacheRegistry
-
-	// CachedSourceFetchBatchSize is the maximum number of hashed cache keys
-	// fetched in a single call when draining CachedSources at execution time.
-	// 0 means all keys are fetched in a single call.
-	CachedSourceFetchBatchSize int
 }
 
 // readyRequest is a message sent from a thread to notify the worker that it's
@@ -204,14 +199,13 @@ func (w *Worker) run(ctx context.Context) error {
 	var threads []*thread
 	for i := range w.numThreads {
 		t := &thread{
-			BatchSize:                  w.config.BatchSize,
-			PrefetchBytes:              w.config.PrefetchBytes,
-			CachedSourceFetchBatchSize: w.config.CachedSourceFetchBatchSize,
-			Logger:                     log.With(w.logger, "thread", i),
-			Bucket:                     w.config.Bucket,
-			Metastore:                  w.config.Metastore,
-			StreamFilterer:             w.config.StreamFilterer,
-			TaskCaches:                 w.taskCaches,
+			BatchSize:      w.config.BatchSize,
+			PrefetchBytes:  w.config.PrefetchBytes,
+			Logger:         log.With(w.logger, "thread", i),
+			Bucket:         w.config.Bucket,
+			Metastore:      w.config.Metastore,
+			StreamFilterer: w.config.StreamFilterer,
+			TaskCaches:     w.taskCaches,
 
 			Metrics:    w.metrics,
 			JobManager: w.jobManager,

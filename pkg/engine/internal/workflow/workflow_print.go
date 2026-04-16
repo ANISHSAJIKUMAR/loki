@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dustin/go-humanize"
+
 	"github.com/grafana/loki/v3/pkg/engine/internal/planner/physical"
 	"github.com/grafana/loki/v3/pkg/engine/internal/util/dag"
 	"github.com/grafana/loki/v3/pkg/engine/internal/util/tree"
@@ -67,17 +69,19 @@ func Fprint(w io.Writer, wf *Workflow) error {
 					}
 				}
 
-				for node, srcs := range n.CachedSources {
+				for node, cs := range n.CachedSources {
 					treeNode := findTreeNode(planTree, func(n *tree.Node) bool { return n.Context == node })
 					if treeNode == nil {
 						continue
 					}
-					for _, cs := range srcs {
-						treeNode.AddComment("@cachedSource", "", []tree.Property{
-							tree.NewProperty("cache", false, cs.CacheName),
-							tree.NewProperty("keys", false, fmt.Sprintf("%d", len(cs.Keys))),
-						})
+					var totalBytes int
+					for _, buf := range cs {
+						totalBytes += len(buf)
 					}
+					treeNode.AddComment("@cachedSource", "", []tree.Property{
+						tree.NewProperty("buffers", false, fmt.Sprintf("%d", len(cs))),
+						tree.NewProperty("size", false, humanize.Bytes(uint64(totalBytes))),
+					})
 				}
 
 				printer.Print(planTree)

@@ -147,9 +147,8 @@ func NewWorker(params WorkerParams, reg prometheus.Registerer) (*Worker, error) 
 
 		Endpoint: params.Endpoint,
 
-		StreamFilterer:             params.StreamFilterer,
-		TaskCaches:                 taskCaches,
-		CachedSourceFetchBatchSize: params.Executor.TaskResultsCache.TaskPruningCacheFetchBatchSize,
+		StreamFilterer: params.StreamFilterer,
+		TaskCaches:     taskCaches,
 	})
 	if err != nil {
 		return nil, err
