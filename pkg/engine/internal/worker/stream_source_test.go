@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -28,11 +27,11 @@ func encodeRecords(t *testing.T, recs ...arrow.RecordBatch) []byte {
 }
 
 // drainNodeSource reads all records from a nodeSource until EOF or error.
-func drainNodeSource(t *testing.T, ctx context.Context, src *nodeSource) ([]arrow.RecordBatch, error) {
+func drainNodeSource(t *testing.T, src *nodeSource) ([]arrow.RecordBatch, error) {
 	t.Helper()
 	var records []arrow.RecordBatch
 	for {
-		rec, err := src.Read(ctx)
+		rec, err := src.Read(t.Context())
 		if errors.Is(err, executor.EOF) {
 			return records, nil
 		}
@@ -82,7 +81,7 @@ func TestDrainCachedSources(t *testing.T) {
 			input.Add(1)
 			go drainCachedSources(t.Context(), input, tc.srcs, log.NewNopLogger())
 
-			got, err := drainNodeSource(t, t.Context(), input)
+			got, err := drainNodeSource(t, input)
 
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)

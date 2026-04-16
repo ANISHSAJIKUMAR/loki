@@ -100,7 +100,7 @@ type TaskCacheConfig struct {
 	TaskResultMaxCacheableSize        flagext.Bytes `yaml:"task_result_max_cacheable_size" category:"experimental"`
 	DataObjScanResultMaxCacheableSize flagext.Bytes `yaml:"dataobjscan_result_max_cacheable_size" category:"experimental"`
 	PruneEmptyCachedTasks             bool          `yaml:"prune_empty_cached_tasks" category:"experimental"`
-	PruneCachedTasks                   bool          `yaml:"prune_cached_tasks" category:"experimental"`
+	PruneCachedTasks                  bool          `yaml:"prune_cached_tasks" category:"experimental"`
 	TaskPruningCacheFetchBatchSize    int           `yaml:"task_pruning_cache_fetch_batch_size" category:"experimental"`
 }
 
@@ -522,7 +522,7 @@ func (e *Engine) buildWorkflow(ctx context.Context, tenantID string, logger log.
 		MaxDataObjScanCacheSize:        uint64(e.cfg.Executor.TaskResultsCache.DataObjScanResultMaxCacheableSize),
 		CacheCompression:               e.cfg.Executor.TaskResultsCache.Compression,
 		PruneEmptyCachedTasks:          e.cfg.Executor.TaskResultsCache.PruneEmptyCachedTasks,
-		PruneCachedTasks:                e.cfg.Executor.TaskResultsCache.PruneCachedTasks,
+		PruneCachedTasks:               e.cfg.Executor.TaskResultsCache.PruneCachedTasks,
 		TaskPruningCacheFetchBatchSize: e.cfg.Executor.TaskResultsCache.TaskPruningCacheFetchBatchSize,
 		TaskCacheRegistry:              e.taskCaches,
 
